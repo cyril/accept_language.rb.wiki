@@ -1,0 +1,289 @@
+= Excluding Languages =
+
+A quality value of <code>q=0</code> has a special meaning: it explicitly marks a language as '''not acceptable'''. This is fundamentally different from simply not listing a language—it's an active rejection.
+
+== The Difference: Unlisted vs Excluded ==
+
+Understanding this distinction is crucial:
+
+{| class="wikitable"
+! Scenario
+! Header
+! Meaning
+|-
+| Language not listed
+| <code>en, fr</code>
+| German not mentioned, might accept via wildcard
+|-
+| Language excluded
+| <code>en, fr, de;q=0</code>
+| German explicitly rejected, never acceptable
+|}
+
+```ruby
+# German not listed (no wildcard)
+AcceptLanguage.parse("en, fr").match(:de)
+# => nil (no match, but not explicitly rejected)
+
+# German not listed (with wildcard)
+AcceptLanguage.parse("en, fr, *;q=0.5").match(:de)
+# => :de (matched by wildcard)
+
+# German explicitly excluded
+AcceptLanguage.parse("en, fr, de;q=0").match(:de)
+# => nil (explicitly rejected)
+
+# German excluded even with wildcard
+AcceptLanguage.parse("en, fr, *;q=0.5, de;q=0").match(:de)
+# => nil (exclusion overrides wildcard)
+```
+
+== Basic Exclusion ==
+
+To exclude a language, set its quality value to <code>0</code>:
+
+```ruby
+parser = AcceptLanguage.parse("en, fr;q=0.8, de;q=0")
+
+parser.match(:en, :fr, :de)
+# => :en
+
+parser.match(:fr, :de)
+# => :fr
+
+parser.match(:de)
+# => nil (German is excluded)
+```
+
+== Exclusion with Wildcards ==
+
+The most common use of exclusions is with the wildcard pattern:
+
+<pre>
+Accept-Language: *, en;q=0
+</pre>
+
+This means: ''"I'll accept any language EXCEPT English."''
+
+```ruby
+parser = AcceptLanguage.parse("*, en;q=0")
+
+parser.match(:en, :fr, :de)
+# => :fr
+
+parser.match(:en)
+# => nil
+```
+
+== Prefix Matching Applies to Exclusions ==
+
+Just like regular matching, exclusions use '''prefix matching'''. Excluding <code>en</code> also excludes <code>en-US</code>, <code>en-GB</code>, and all other English variants:
+
+```ruby
+parser = AcceptLanguage.parse("*, en;q=0")
+
+# All English variants are excluded
+parser.match(:en)        # => nil
+parser.match(:"en-US")   # => nil
+parser.match(:"en-GB")   # => nil
+parser.match(:"en-AU")   # => nil
+
+# Other languages still work
+parser.match(:fr)        # => :fr
+parser.match(:"fr-CA")   # => :"fr-CA"
+```
+
+To exclude only a specific variant, be precise:
+
+```ruby
+# Only exclude British English
+parser = AcceptLanguage.parse("*, en-GB;q=0")
+
+parser.match(:"en-GB")   # => nil (excluded)
+parser.match(:"en-US")   # => :"en-US" (not excluded)
+parser.match(:en)        # => :en (not excluded)
+```
+
+== Multiple Exclusions ==
+
+You can exclude multiple languages:
+
+```ruby
+header = "*, en;q=0, de;q=0, ja;q=0"
+parser = AcceptLanguage.parse(header)
+
+parser.match(:en, :de, :ja, :fr)
+# => :fr (only non-excluded language)
+
+parser.match(:en, :de, :ja)
+# => nil (all are excluded)
+```
+
+== Exclusion Priority ==
+
+Exclusions are processed '''before''' any matching occurs. A language with <code>q=0</code> is removed from consideration entirely:
+
+<pre>
+Header: "en;q=0.9, de;q=0.8, en;q=0"
+
+Wait, "en" appears twice? The exclusion wins.
+
+Processing:
+1. en;q=0 → English is excluded
+2. de;q=0.8 → German is acceptable
+
+Result: Only German is considered
+</pre>
+
+```ruby
+# Conflicting entries: exclusion wins
+AcceptLanguage.parse("en;q=0.9, en;q=0").match(:en, :de)
+# => :de
+```
+
+'''Note:''' In practice, browsers don't send conflicting entries. This edge case is handled for robustness.
+
+== Visual Diagram ==
+
+<pre>
+Header: "fr, *;q=0.5, en;q=0, de;q=0"
+
+Step 1: Identify exclusions
+        → en (q=0) - EXCLUDED
+        → de (q=0) - EXCLUDED
+
+Step 2: Filter available languages
+        Available: [:en, :de, :fr, :es]
+        After filtering: [:fr, :es]
+
+Step 3: Match against preferences
+        → "fr" (q=1) matches :fr ✓
+
+Result: :fr
+</pre>
+
+== Real-World Scenarios ==
+
+=== Scenario 1: Regional Preferences ===
+
+A user in Quebec prefers French but will accept any language except English:
+
+```ruby
+header = "fr-CA, fr;q=0.9, *;q=0.5, en;q=0"
+parser = AcceptLanguage.parse(header)
+
+parser.match(:"fr-CA", :en)
+# => :"fr-CA"
+
+parser.match(:fr, :en)
+# => :fr
+
+parser.match(:es, :en)
+# => :es (via wildcard, English excluded)
+
+parser.match(:en)
+# => nil
+```
+
+=== Scenario 2: Script Preference ===
+
+A user wants Traditional Chinese, explicitly rejecting Simplified:
+
+```ruby
+header = "zh-Hant, zh;q=0.8, zh-Hans;q=0"
+parser = AcceptLanguage.parse(header)
+
+parser.match(:"zh-Hant-TW", :"zh-Hans-CN")
+# => :"zh-Hant-TW"
+
+parser.match(:"zh-Hans-CN")
+# => nil (Simplified Chinese excluded)
+```
+
+=== Scenario 3: Exclude Multiple Language Families ===
+
+A user only reads Latin-script languages:
+
+```ruby
+header = "*, zh;q=0, ja;q=0, ko;q=0, ar;q=0, he;q=0, th;q=0"
+parser = AcceptLanguage.parse(header)
+
+parser.match(:en, :zh, :ja)
+# => :en
+
+parser.match(:fr, :ar, :de)
+# => :fr
+
+parser.match(:zh, :ja, :ko)
+# => nil (all excluded)
+```
+
+== Combining Exclusions with Preferences ==
+
+You can create sophisticated preference hierarchies:
+
+```ruby
+header = "de-CH, de-AT;q=0.9, de;q=0.8, fr;q=0.5, *;q=0.1, en;q=0"
+parser = AcceptLanguage.parse(header)
+
+# Priority order:
+# 1. Swiss German (q=1)
+# 2. Austrian German (q=0.9)
+# 3. Any German (q=0.8)
+# 4. French (q=0.5)
+# 5. Anything else via wildcard (q=0.1)
+# 6. NEVER English (q=0)
+
+parser.match(:en, :es)
+# => :es (English excluded, Spanish via wildcard)
+```
+
+== Common Patterns ==
+
+{| class="wikitable"
+! Pattern
+! Meaning
+|-
+| <code>*, en;q=0</code>
+| Any language except English
+|-
+| <code>en, fr, *;q=0</code>
+| Only English or French, nothing else
+|-
+| <code>zh-Hant, zh-Hans;q=0</code>
+| Traditional Chinese only, not Simplified
+|-
+| <code>*, en;q=0, en-GB;q=0.5</code>
+| Any language, or British English, but not other English
+|-
+| <code>de, *;q=0.1, fr;q=0</code>
+| Prefer German, accept others except French
+|}
+
+== Edge Cases ==
+
+=== Excluding Everything ===
+
+```ruby
+# Exclude all with wildcard
+AcceptLanguage.parse("*;q=0").match(:en, :fr)
+# => nil
+
+# Exclude everything explicitly listed
+AcceptLanguage.parse("en;q=0, fr;q=0").match(:en, :fr)
+# => nil
+```
+
+=== Exclusion Without Wildcard ===
+
+```ruby
+# No wildcard, just exclusion
+AcceptLanguage.parse("en, de;q=0").match(:de, :fr)
+# => nil (de excluded, fr not in preferences)
+```
+
+== What's Next? ==
+
+* [[BCP 47 Language Tags]] — Scripts, regions, and variants
+* [[Rails Integration Guide]] — Use exclusions in your Rails app
+* [[Real-World Examples]] — More practical patterns
