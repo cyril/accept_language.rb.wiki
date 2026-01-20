@@ -14,13 +14,13 @@ Parsing this header correctly—respecting quality values, wildcards, and prefix
 
 == Quick Example ==
 
-<syntaxhighlight lang="ruby">
+```ruby
 require "accept_language"
 
 # Parse the header and find the best match
 AcceptLanguage.parse("fr-CH, fr;q=0.9, en;q=0.8").match(:en, :fr, :"fr-CH")
 # => :"fr-CH"
-</syntaxhighlight>
+```
 
 That's it. One line to parse, one method to match.
 
