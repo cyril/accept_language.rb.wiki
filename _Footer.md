@@ -1,0 +1,1 @@
+[Source](https://github.com/cyril/accept_language.rb) · [Specification](https://github.com/cyril/accept_language.rb/blob/main/SPECIFICATION.md) · [Changelog](https://github.com/cyril/accept_language.rb/blob/main/CHANGELOG.md) · [Elixir implementation](https://github.com/cyril/accept_language.ex) · MIT License
